@@ -12,7 +12,7 @@
     <div id="join-modal" class="modal">
       <div class="modal-card">
         <h1>⚖️ Bazaar</h1>
-        <p class="muted">A live multiplayer market. Work, trade, and out-earn the other traders.</p>
+        <p class="muted">A live multiplayer market. Work, trade, build, and explore.</p>
         <label for="join-name">Trader name</label>
         <input id="join-name" maxlength="16" placeholder="e.g. Goldhand" autocomplete="off" />
         <button id="join-btn">Enter the market</button>
@@ -23,43 +23,6 @@
     <!-- Top bar -->
     <header id="topbar">
       <div class="brand">⚖️ <span>Bazaar</span></div>
-      <div class="stats">
-        <div class="stat"><span class="label">Gold</span><span id="gold" class="value gold">—</span></div>
-        <div class="stat"><span class="label">Net worth</span><span id="networth" class="value">—</span></div>
-        <div class="stat"><span class="label">Trader</span><span id="pname" class="value">—</span></div>
-        <div id="conn" class="conn" title="connection">●</div>
-      </div>
-    </header>
-
-    <!-- Main 3-column layout -->
-    <main id="layout">
-      <section id="col-actions" class="col">
-        <h2>Actions</h2>
-        <div id="actions" class="list"></div>
-        <h2>Crafting</h2>
-        <div id="craft-list" class="list"></div>
-      </section>
-
-      <section id="col-market" class="col">
-        <h2>Market</h2>
-        <div id="events-banner"></div>
-        <div id="market-list"></div>
-      </section>
-
-      <section id="col-side" class="col">
-        <h2>Inventory</h2>
-        <div id="inventory-list" class="list"></div>
-        <h2>Open orders</h2>
-        <div id="orders-list" class="list"></div>
-        <h2>Upgrades</h2>
-        <div id="shop-list" class="list"></div>
-        <h2>Leaderboard</h2>
-        <div id="leaderboard-list" class="list"></div>
-      </section>
-    </main>
-
-    <!-- Bottom: action bar + news ticker -->
-    <footer id="bottombar">
       <div id="actionbar" class="actionbar">
         <div class="ab-inner">
           <div id="ab-fill" class="ab-fill"></div>
@@ -71,8 +34,24 @@
           </div>
         </div>
       </div>
-      <div id="news" class="news"></div>
-    </footer>
+      <div class="stats">
+        <div class="stat"><span class="label">Gold</span><span id="gold" class="value gold">—</span></div>
+        <div class="stat"><span class="label">Score</span><span id="score" class="value">—</span></div>
+        <div class="stat"><span class="label">Net Worth</span><span id="networth" class="value">—</span></div>
+        <div class="stat"><span class="label">Trader</span><span id="pname" class="value">—</span></div>
+        <div id="conn" class="conn" title="connection">●</div>
+      </div>
+    </header>
+
+    <!-- Three-column body: nav | view | inventory/equipment -->
+    <div id="app">
+      <nav id="sidebar"></nav>
+      <section id="center"></section>
+      <aside id="rightpanel">
+        <div id="right-tabs" class="right-tabs"></div>
+        <div id="right-content"></div>
+      </aside>
+    </div>
 
     <!-- Full order-book popup (opened from a market card) -->
     <div id="book-modal" class="modal hidden">

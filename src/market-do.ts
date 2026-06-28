@@ -4,10 +4,21 @@ import {
   ACTIONS,
   RECIPES,
   UPGRADES,
+  BUILDINGS,
+  EQUIP_SLOTS,
+  RARITIES,
+  GEAR_AFFIXES,
+  EXPEDITIONS,
   START_GOLD,
   TICK_MS,
   HISTORY_LEN,
+  START_EXPEDITION_SLOTS,
+  MAX_EXPEDITION_SLOTS,
+  buildingCost,
+  expeditionSlotCost,
+  emptyMods,
   type ResourceId,
+  type Mods,
 } from "./shared/config";
 import type { ClientMsg, ServerMsg, Side } from "./shared/protocol";
 import { matchOrder, type Fill, type RestingOrder } from "./engine/orderbook";
@@ -21,7 +32,12 @@ import {
   upgradeCost,
   inventoryCap,
   marketFeeRate,
-  type UpgLevels,
+  modsFromUpgrades,
+  addBuilding,
+  addStat,
+  rollGear,
+  expeditionSuccessChance,
+  type GearItem,
 } from "./engine/economy";
 
 export interface Env {
@@ -45,6 +61,8 @@ interface PlayerRow {
   gold: number;
   current_action: string | null;
   action_started_at: number | null;
+  expedition_slots: number;
+  exp_fails: number;
 }
 
 /**
@@ -112,7 +130,28 @@ export class MarketDO extends DurableObject<Env> {
         kind TEXT NOT NULL, headline TEXT NOT NULL, icon TEXT NOT NULL,
         resources TEXT NOT NULL, anchor_mult REAL NOT NULL, ends_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS buildings (
+        player_id TEXT NOT NULL, key TEXT NOT NULL, level INTEGER NOT NULL,
+        PRIMARY KEY (player_id, key)
+      );
+      CREATE TABLE IF NOT EXISTS items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, player_id TEXT NOT NULL,
+        slot TEXT NOT NULL, equipped INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_items_owner ON items(player_id);
+      CREATE TABLE IF NOT EXISTS expeditions (
+        player_id TEXT NOT NULL, slot INTEGER NOT NULL, tier INTEGER NOT NULL,
+        ends_at INTEGER NOT NULL, PRIMARY KEY (player_id, slot)
+      );
     `);
+    // Migrate the players table for installs created before progression existed.
+    for (const col of ["expedition_slots INTEGER NOT NULL DEFAULT 1", "exp_fails INTEGER NOT NULL DEFAULT 0"]) {
+      try {
+        this.sql.exec(`ALTER TABLE players ADD COLUMN ${col}`);
+      } catch {
+        /* column already exists */
+      }
+    }
   }
 
   private seedMarkets() {
@@ -164,6 +203,12 @@ export class MarketDO extends DurableObject<Env> {
         case "cancel": return this.onCancel(ws, msg);
         case "upgrade": return this.onUpgrade(ws, msg);
         case "watch": return this.onWatch(ws, msg);
+        case "building": return this.onBuilding(ws, msg);
+        case "equip": return this.onEquip(ws, msg);
+        case "unequip": return this.onUnequip(ws, msg);
+        case "scrap": return this.onScrap(ws, msg);
+        case "dispatch": return this.onDispatch(ws, msg);
+        case "buyExpSlot": return this.onBuyExpSlot(ws);
       }
     } catch (e) {
       this.send(ws, { t: "error", message: (e as Error)?.message ?? String(e) });
@@ -246,7 +291,7 @@ export class MarketDO extends DurableObject<Env> {
   }
   private addInv(pid: string, res: string, delta: number, clamp: boolean) {
     let next = this.getInv(pid, res) + delta;
-    if (clamp && delta > 0) next = Math.min(next, inventoryCap(this.upgrades(pid)));
+    if (clamp && delta > 0) next = Math.min(next, inventoryCap(this.mods(pid)));
     if (next < 0) next = 0;
     this.sql.exec(
       "INSERT INTO inventory (player_id,resource,qty) VALUES (?,?,?) ON CONFLICT(player_id,resource) DO UPDATE SET qty=?",
@@ -270,7 +315,37 @@ export class MarketDO extends DurableObject<Env> {
     return out;
   }
   private feeRate(pid: string): number {
-    return marketFeeRate(this.upgrades(pid));
+    return marketFeeRate(this.mods(pid));
+  }
+  private buildingLevels(pid: string): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of this.q<{ key: string; level: number }>("SELECT key, level FROM buildings WHERE player_id=?", pid)) {
+      out[r.key] = r.level;
+    }
+    return out;
+  }
+  private equippedGear(pid: string): GearItem[] {
+    return this.q<{ data: string }>("SELECT data FROM items WHERE player_id=? AND equipped=1", pid).map((r) => JSON.parse(r.data));
+  }
+  /** Aggregate every modifier source (gold upgrades + buildings + equipped gear). */
+  private mods(pid: string): Mods {
+    const m = modsFromUpgrades(this.upgrades(pid));
+    const blevels = this.buildingLevels(pid);
+    for (const def of BUILDINGS) {
+      const lvl = blevels[def.key] ?? 0;
+      if (lvl > 0) addBuilding(m, def, lvl);
+    }
+    for (const item of this.equippedGear(pid)) {
+      addStat(m, "ep", item.ep);
+      for (const a of item.affixes) addStat(m, a.stat, a.value);
+    }
+    return m;
+  }
+  private buildScore(pid: string, m = this.mods(pid)): number {
+    const blevels = this.buildingLevels(pid);
+    const blvSum = BUILDINGS.reduce((s, d) => s + (blevels[d.key] ?? 0), 0);
+    const statSum = m.speedPct + m.yieldPct + m.critChance + m.goldFind + m.feeReduction * 8 + m.capacityBonus / 400;
+    return Math.round(m.ep + blvSum * 15 + statSum * 220);
   }
 
   // ---- market / book helpers --------------------------------------------
@@ -394,6 +469,10 @@ export class MarketDO extends DurableObject<Env> {
       actions: ACTIONS,
       recipes: RECIPES,
       upgrades: UPGRADES,
+      buildings: BUILDINGS,
+      equipSlots: EQUIP_SLOTS,
+      rarities: RARITIES,
+      expeditions: EXPEDITIONS,
     });
     this.send(ws, this.youSnapshot(pid));
     this.send(ws, this.marketSnapshot());
@@ -422,13 +501,13 @@ export class MarketDO extends DurableObject<Env> {
     if (!p.current_action || p.action_started_at == null) return this.sendYou(pid);
     const parsed = parseAction(p.current_action);
     if (!parsed) return this.sendYou(pid);
-    const upg = this.upgrades(pid);
+    const m = this.mods(pid);
     const now = Date.now();
     const baseMs = parsed.kind === "action" ? parsed.action.baseDurationMs : parsed.recipe.durationMs;
-    if (!canClaim(p.action_started_at, effectiveDuration(baseMs, upg), now)) return this.sendYou(pid); // not ready: resync only
+    if (!canClaim(p.action_started_at, effectiveDuration(baseMs, m), now)) return this.sendYou(pid); // not ready: resync only
 
     if (parsed.kind === "action") {
-      const y = computeYield(parsed.action, upg, Math.random);
+      const y = computeYield(parsed.action, m, Math.random);
       if (y.gold) this.addGold(pid, y.gold);
       if (y.resource && y.qty) this.addInv(pid, y.resource, y.qty, true);
     } else if (parsed.recipe.inputs.every((inp) => this.getInv(pid, inp.resource) >= inp.qty)) {
@@ -536,6 +615,108 @@ export class MarketDO extends DurableObject<Env> {
     this.sendYou(pid);
   }
 
+  // ---- buildings ---------------------------------------------------------
+  private onBuilding(ws: WebSocket, msg: Extract<ClientMsg, { t: "building" }>) {
+    const pid = this.requirePlayer(ws);
+    const def = BUILDINGS.find((b) => b.key === msg.key);
+    if (!def) throw new Error("unknown building");
+    const level = this.buildingLevels(pid)[def.key] ?? 0;
+    const cost = buildingCost(def, level);
+    if (this.getInv(pid, def.consumes) < cost.resource) throw new Error(`need ${cost.resource} ${def.consumes}`);
+    if (this.player(pid).gold < cost.gold) throw new Error("not enough gold");
+    this.addInv(pid, def.consumes, -cost.resource, false);
+    this.addGold(pid, -cost.gold);
+    this.sql.exec(
+      "INSERT INTO buildings (player_id,key,level) VALUES (?,?,1) ON CONFLICT(player_id,key) DO UPDATE SET level=level+1",
+      pid,
+      def.key,
+    );
+    this.sendYou(pid);
+  }
+
+  // ---- equipment ---------------------------------------------------------
+  private giveItem(pid: string, item: GearItem) {
+    this.sql.exec("INSERT INTO items (player_id, slot, equipped, data) VALUES (?,?,0,?)", pid, item.slot, JSON.stringify(item));
+  }
+  private onEquip(ws: WebSocket, msg: Extract<ClientMsg, { t: "equip" }>) {
+    const pid = this.requirePlayer(ws);
+    const row = this.q1<{ slot: string }>("SELECT slot FROM items WHERE id=? AND player_id=?", msg.itemId, pid);
+    if (!row) throw new Error("no such item");
+    this.sql.exec("UPDATE items SET equipped=0 WHERE player_id=? AND slot=? AND equipped=1", pid, row.slot);
+    this.sql.exec("UPDATE items SET equipped=1 WHERE id=?", msg.itemId);
+    this.sendYou(pid);
+  }
+  private onUnequip(ws: WebSocket, msg: Extract<ClientMsg, { t: "unequip" }>) {
+    const pid = this.requirePlayer(ws);
+    this.sql.exec("UPDATE items SET equipped=0 WHERE player_id=? AND slot=? AND equipped=1", pid, msg.slot);
+    this.sendYou(pid);
+  }
+  private onScrap(ws: WebSocket, msg: Extract<ClientMsg, { t: "scrap" }>) {
+    const pid = this.requirePlayer(ws);
+    const row = this.q1<{ equipped: number }>("SELECT equipped FROM items WHERE id=? AND player_id=?", msg.itemId, pid);
+    if (!row) throw new Error("no such item");
+    if (row.equipped) throw new Error("unequip it first");
+    this.sql.exec("DELETE FROM items WHERE id=?", msg.itemId);
+    this.addGold(pid, 25); // salvage
+    this.sendYou(pid);
+  }
+
+  // ---- expeditions -------------------------------------------------------
+  private onDispatch(ws: WebSocket, msg: Extract<ClientMsg, { t: "dispatch" }>) {
+    const pid = this.requirePlayer(ws);
+    const def = EXPEDITIONS.find((e) => e.tier === msg.tier);
+    if (!def) throw new Error("unknown expedition");
+    const slots = this.player(pid).expedition_slots ?? START_EXPEDITION_SLOTS;
+    if (!(msg.slot >= 0 && msg.slot < slots)) throw new Error("bad slot");
+    if (this.q1("SELECT 1 FROM expeditions WHERE player_id=? AND slot=?", pid, msg.slot)) throw new Error("slot busy");
+    for (const s of def.supply) if (this.getInv(pid, s.resource) < s.qty) throw new Error(`need ${s.qty} ${s.resource}`);
+    for (const s of def.supply) this.addInv(pid, s.resource, -s.qty, false);
+    this.sql.exec(
+      "INSERT INTO expeditions (player_id, slot, tier, ends_at) VALUES (?,?,?,?)",
+      pid,
+      msg.slot,
+      def.tier,
+      Date.now() + def.durationMs,
+    );
+    this.sendYou(pid);
+  }
+  private onBuyExpSlot(ws: WebSocket) {
+    const pid = this.requirePlayer(ws);
+    const slots = this.player(pid).expedition_slots ?? START_EXPEDITION_SLOTS;
+    if (slots >= MAX_EXPEDITION_SLOTS) throw new Error("max slots reached");
+    const cost = expeditionSlotCost(slots);
+    if (this.player(pid).gold < cost) throw new Error("not enough gold");
+    this.addGold(pid, -cost);
+    this.sql.exec("UPDATE players SET expedition_slots=expedition_slots+1 WHERE id=?", pid);
+    this.sendYou(pid);
+  }
+  /** Resolve any expeditions whose timer has elapsed (called from the tick). */
+  private resolveExpeditions(now: number) {
+    const due = this.q<{ player_id: string; slot: number; tier: number }>(
+      "SELECT player_id, slot, tier FROM expeditions WHERE ends_at<=?",
+      now,
+    );
+    for (const e of due) {
+      const def = EXPEDITIONS.find((d) => d.tier === e.tier)!;
+      this.sql.exec("DELETE FROM expeditions WHERE player_id=? AND slot=?", e.player_id, e.slot);
+      const m = this.mods(e.player_id);
+      const fails = this.player(e.player_id).exp_fails ?? 0;
+      const chance = expeditionSuccessChance(m.ep, def);
+      const success = Math.random() < chance || fails >= 3; // pity after 3 fails
+      if (success) {
+        const item = rollGear(def.rarityBoost, Math.random);
+        this.giveItem(e.player_id, item);
+        this.addGold(e.player_id, def.goldReward);
+        this.sql.exec("UPDATE players SET exp_fails=0 WHERE id=?", e.player_id);
+        this.sendToPlayer(e.player_id, { t: "news", icon: item.icon, headline: `Expedition success! Recovered a ${item.name}.` });
+      } else {
+        this.sql.exec("UPDATE players SET exp_fails=exp_fails+1 WHERE id=?", e.player_id);
+        this.sendToPlayer(e.player_id, { t: "news", icon: "🧭", headline: `Expedition to ${def.name} failed — supplies lost.` });
+      }
+      this.dirty.add(e.player_id);
+    }
+  }
+
   /** The full-depth order-book popup subscribes to one resource at a time. */
   private onWatch(ws: WebSocket, msg: Extract<ClientMsg, { t: "watch" }>) {
     const att = (ws.deserializeAttachment() as { playerId?: string; watch?: string } | null) ?? {};
@@ -569,6 +750,7 @@ export class MarketDO extends DurableObject<Env> {
   private youSnapshot(pid: string): ServerMsg {
     const p = this.player(pid);
     const upg = this.upgrades(pid);
+    const m = this.mods(pid);
     const inventory: Record<string, number> = {};
     for (const r of this.q<{ resource: string; qty: number }>(
       "SELECT resource, qty FROM inventory WHERE player_id=?",
@@ -580,6 +762,34 @@ export class MarketDO extends DurableObject<Env> {
       "SELECT id, resource, side, price, qty FROM orders WHERE owner_id=? ORDER BY id DESC",
       pid,
     );
+
+    // gear
+    const equipment: Record<string, any> = {};
+    const items: any[] = [];
+    for (const it of this.q<{ id: number; slot: string; equipped: number; data: string }>(
+      "SELECT id, slot, equipped, data FROM items WHERE player_id=? ORDER BY id DESC",
+      pid,
+    )) {
+      const entry = { id: it.id, ...JSON.parse(it.data) };
+      if (it.equipped) equipment[it.slot] = entry;
+      else items.push(entry);
+    }
+    // expeditions (running)
+    const expeditions = this.q<{ slot: number; tier: number; ends_at: number }>(
+      "SELECT slot, tier, ends_at FROM expeditions WHERE player_id=?",
+      pid,
+    ).map((e) => ({ slot: e.slot, tier: e.tier, endsAt: e.ends_at }));
+
+    // effective duration of the current action (server is authoritative on time)
+    let actionDurationMs: number | null = null;
+    if (p.current_action) {
+      const parsed = parseAction(p.current_action);
+      if (parsed) {
+        const baseMs = parsed.kind === "action" ? parsed.action.baseDurationMs : parsed.recipe.durationMs;
+        actionDurationMs = effectiveDuration(baseMs, m);
+      }
+    }
+
     return {
       t: "you",
       gold: Math.round(p.gold * 100) / 100,
@@ -587,11 +797,26 @@ export class MarketDO extends DurableObject<Env> {
       upgrades: upg,
       currentAction: p.current_action,
       actionStartedAt: p.action_started_at,
+      actionDurationMs,
       orders: orders as any,
       netWorth: this.netWorth(pid),
-      feeRate: marketFeeRate(upg),
-      autoOn: (upg["auto"] ?? 0) >= 1,
+      feeRate: marketFeeRate(m),
       now: Date.now(),
+      buildings: this.buildingLevels(pid),
+      equipment,
+      items,
+      expeditions,
+      expeditionSlots: p.expedition_slots ?? START_EXPEDITION_SLOTS,
+      ep: m.ep,
+      score: this.buildScore(pid, m),
+      bonuses: {
+        speedPct: m.speedPct,
+        yieldPct: m.yieldPct,
+        critChance: m.critChance,
+        goldFind: m.goldFind,
+        feeReduction: m.feeReduction,
+        capacityBonus: m.capacityBonus,
+      },
     };
   }
 
@@ -734,6 +959,7 @@ export class MarketDO extends DurableObject<Env> {
       }
 
       this.sql.exec("DELETE FROM trades WHERE id < (SELECT COALESCE(MAX(id),0) - 500 FROM trades)");
+      this.resolveExpeditions(now); // collect any explorers that have returned
       this.broadcastMarket();
       this.pushBooks(); // refresh any open order-book popups
       this.broadcast(this.leaderboardMsg());

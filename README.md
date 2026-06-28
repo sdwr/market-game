@@ -23,23 +23,28 @@ npm run deploy   # deploy to Cloudflare (requires `wrangler login`)
 
 ## How to play
 
-- **Actions** (left): pick a job — Labor (flat gold), Forage/Chop/Mine/Fish
-  (gather a resource). The bottom **action bar** fills (~5s) and **auto-repeats**
-  — yields are banked every cycle, no clicking required. Switch jobs any time.
-- **Crafting** (left): turn raw goods into refined ones (2 Wood → 1 Plank,
-  2 Ore → 1 Ingot) — uses the same auto-repeating bar (idles when out of inputs).
-- **Market** (center): each resource is a compact card with last price (in
-  coins), a sparkline, bid/ask, a quantity box, and quick **Buy**/**Sell**
-  (market orders). Hit **Order book ▸** to open the full two-sided book popup —
-  browse individual sell/buy listings, take any of them, or post **+ New Sell /
-  Buy Listing** (limit orders). The popup live-updates while open.
-- **Inventory / Upgrades** (right): **Gold sits at the top of your inventory** as
-  an item, followed by your goods; plus open orders (cancellable) and the upgrade
-  shop (Speed, Yield, Crit, Capacity, Fee). Net worth on the leaderboard = gold +
-  inventory value + escrowed orders.
-- **Catalyst events**: headlines like *War declared* or *Bumper harvest*
-  temporarily push resource prices up or down — buy low ahead of a spike, sell
-  into it.
+The UI is a left **nav** (switches the center view), a center panel, and a right
+panel with **Inventory / Equipment** tabs. The top bar shows the auto-repeating
+**action bar**, gold, build score and net worth.
+
+- **Gather**: pick a job — Labor (flat gold) or Forage/Chop/Mine/Fish (a
+  resource) — or a **craft** recipe. The action bar **auto-repeats**; yields bank
+  every cycle, no clicking. Switch any time.
+- **Market**: each resource is a card with last price, sparkline, bid/ask and
+  quick **Buy/Sell**. **Order book ▸** opens the full two-sided book (take any
+  listing, or post **+ New Sell/Buy Listing** limit orders); it live-updates.
+- **Buildings**: spend a resource + gold for **permanent** boosts (Sawmill→speed,
+  Mineshaft→yield, Apothecary→crit, Fishery→gold-find, Carpenter→capacity, Guild
+  Hall→fees). Reward is linear per level; cost climbs superlinearly.
+- **Expeditions**: dispatch an explorer for a timed mission; on success it
+  returns **gear**. Buy more explorer slots with gold. Success scales with your
+  **Expedition Power** (from equipped gear).
+- **Upgrades**: cheap early boosts bought with gold.
+- **Inventory / Equipment** (right): gold + resources + loose gear; equip gear
+  into 9 slots (head/chest/.../rings) for affixes + Expedition Power. Building and
+  gear power are tracked as **Build Score**, separate from the net-worth board.
+- **Catalyst events** (*War declared*, *Bumper harvest*, …) push prices around —
+  buy low ahead of a spike, sell into it.
 
 ## Architecture
 

@@ -1,5 +1,15 @@
 // WebSocket message contracts shared between the Durable Object and the browser.
-import type { ActionDef, RecipeDef, ResourceDef, UpgradeDef } from "./config";
+import type {
+  ActionDef,
+  RecipeDef,
+  ResourceDef,
+  UpgradeDef,
+  BuildingDef,
+  EquipSlotDef,
+  RarityDef,
+  ExpeditionDef,
+} from "./config";
+import type { GearItem } from "../engine/economy";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit";
@@ -12,7 +22,13 @@ export type ClientMsg =
   | { t: "order"; resource: string; side: Side; orderType: OrderType; price?: number; qty: number }
   | { t: "cancel"; orderId: number }
   | { t: "upgrade"; key: string }
-  | { t: "watch"; resource: string | null }; // open/close the full order-book popup
+  | { t: "watch"; resource: string | null } // open/close the full order-book popup
+  | { t: "building"; key: string }
+  | { t: "equip"; itemId: number }
+  | { t: "unequip"; slot: string }
+  | { t: "scrap"; itemId: number }
+  | { t: "dispatch"; slot: number; tier: number }
+  | { t: "buyExpSlot" };
 
 // ---- server -> client ----
 export interface DepthLevel {
@@ -60,6 +76,13 @@ export interface LeaderRow {
   netWorth: number;
 }
 
+export type GearView = GearItem & { id: number };
+export interface ExpeditionView {
+  slot: number;
+  tier: number;
+  endsAt: number;
+}
+
 export type ServerMsg =
   | {
       t: "config";
@@ -69,6 +92,10 @@ export type ServerMsg =
       actions: ActionDef[];
       recipes: RecipeDef[];
       upgrades: UpgradeDef[];
+      buildings: BuildingDef[];
+      equipSlots: EquipSlotDef[];
+      rarities: RarityDef[];
+      expeditions: ExpeditionDef[];
     }
   | {
       t: "you";
@@ -77,11 +104,19 @@ export type ServerMsg =
       upgrades: Record<string, number>;
       currentAction: string | null;
       actionStartedAt: number | null;
+      actionDurationMs: number | null;
       orders: OpenOrderView[];
       netWorth: number;
       feeRate: number;
-      autoOn: boolean;
       now: number;
+      buildings: Record<string, number>;
+      equipment: Record<string, GearView>;
+      items: GearView[];
+      expeditions: ExpeditionView[];
+      expeditionSlots: number;
+      ep: number;
+      score: number;
+      bonuses: Record<string, number>;
     }
   | { t: "market"; resources: ResourceTick[]; events: ActiveEventView[]; now: number }
   | { t: "book"; resource: string; last: number; asks: BookRow[]; bids: BookRow[] }
