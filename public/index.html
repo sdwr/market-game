@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bazaar — live market sim</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚖️</text></svg>" />
+  </head>
+  <body>
+    <!-- Join overlay -->
+    <div id="join-modal" class="modal">
+      <div class="modal-card">
+        <h1>⚖️ Bazaar</h1>
+        <p class="muted">A live multiplayer market. Work, trade, and out-earn the other traders.</p>
+        <label for="join-name">Trader name</label>
+        <input id="join-name" maxlength="16" placeholder="e.g. Goldhand" autocomplete="off" />
+        <button id="join-btn">Enter the market</button>
+        <p id="join-status" class="muted small"></p>
+      </div>
+    </div>
+
+    <!-- Top bar -->
+    <header id="topbar">
+      <div class="brand">⚖️ <span>Bazaar</span></div>
+      <div class="stats">
+        <div class="stat"><span class="label">Gold</span><span id="gold" class="value gold">—</span></div>
+        <div class="stat"><span class="label">Net worth</span><span id="networth" class="value">—</span></div>
+        <div class="stat"><span class="label">Trader</span><span id="pname" class="value">—</span></div>
+        <div id="conn" class="conn" title="connection">●</div>
+      </div>
+    </header>
+
+    <!-- Main 3-column layout -->
+    <main id="layout">
+      <section id="col-actions" class="col">
+        <h2>Actions</h2>
+        <div id="actions" class="list"></div>
+        <h2>Crafting</h2>
+        <div id="craft-list" class="list"></div>
+      </section>
+
+      <section id="col-market" class="col">
+        <h2>Market</h2>
+        <div id="events-banner"></div>
+        <div id="market-list"></div>
+      </section>
+
+      <section id="col-side" class="col">
+        <h2>Inventory</h2>
+        <div id="inventory-list" class="list"></div>
+        <h2>Open orders</h2>
+        <div id="orders-list" class="list"></div>
+        <h2>Upgrades</h2>
+        <div id="shop-list" class="list"></div>
+        <h2>Leaderboard</h2>
+        <div id="leaderboard-list" class="list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom: action bar + news ticker -->
+    <footer id="bottombar">
+      <div id="actionbar" class="actionbar">
+        <div class="ab-inner">
+          <div id="ab-fill" class="ab-fill"></div>
+          <div class="ab-content">
+            <span id="ab-icon" class="ab-icon">💪</span>
+            <span id="ab-label">Labor</span>
+            <span id="ab-yield" class="ab-yield"></span>
+            <span id="ab-status" class="ab-status">—</span>
+          </div>
+        </div>
+      </div>
+      <div id="news" class="news"></div>
+    </footer>
+
+    <!-- Full order-book popup (opened from a market card) -->
+    <div id="book-modal" class="modal hidden">
+      <div class="book-card">
+        <div class="book-head">
+          <div id="book-title" class="book-title">Market</div>
+          <button id="book-close" class="book-close">✕</button>
+        </div>
+        <div class="book-cols">
+          <div class="book-col">
+            <button id="new-sell-btn" class="listing-btn sell">+ New Sell Listing</button>
+            <div id="new-sell-form" class="listing-form hidden"></div>
+            <table class="book-table">
+              <thead><tr><th>Quantity</th><th>Ask Price</th><th>Action</th></tr></thead>
+              <tbody id="asks-body"></tbody>
+            </table>
+          </div>
+          <div class="book-mid">
+            <div class="book-mid-icon" id="book-mid-icon">🛍️</div>
+            <div class="book-mid-price" id="book-mid-price">—</div>
+          </div>
+          <div class="book-col">
+            <button id="new-buy-btn" class="listing-btn buy">+ New Buy Listing</button>
+            <div id="new-buy-form" class="listing-form hidden"></div>
+            <table class="book-table">
+              <thead><tr><th>Quantity</th><th>Bid Price</th><th>Action</th></tr></thead>
+              <tbody id="bids-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="toasts"></div>
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

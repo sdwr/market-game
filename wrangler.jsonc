@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "market-game",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-06-01",
+  "send_metrics": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "MARKET_DO", "class_name": "MarketDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MarketDO"] }],
+  "observability": { "enabled": true }
+}
